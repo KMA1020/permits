@@ -1,7 +1,8 @@
 {
   "signupUrl": "https://script.google.com/macros/s/AKfycbyzL-nLFOYGXCaGXQkVX3_tclqBKINTrzowZ7mjWVWtcOm2b94qSlEKovwUxsujrOYMhg/exec?p=3de8f6623da6&s=seo",
   "brand": "Autonomous Ventures",
-  "days": 30,
-  "maxRows": 5000,
-  "perPage": 40
+  "days": 60,
+  "maxRows": 10000,
+  "perPage": 40,
+  "indexNowKey": "40f72dbaf7e68d8c5eb6fe2e7a576d51"
 }
