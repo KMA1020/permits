@@ -58,19 +58,39 @@ function trustBlock() {
   const faq = TRUST.faq.map(x => `<details><summary>${esc(x.q)}</summary><p>${esc(x.a)}</p></details>`).join('');
   return `<h2>Who is behind this</h2><p>${esc(TRUST.about)}</p>${faq}`;
 }
+let phoneCount = 0;
+const keyOf = n => String(n || '').toUpperCase().replace(/\./g, '').replace(/&/g, ' AND ').replace(/[^A-Z0-9 ]/g, ' ').replace(/\b(LLC|INC|CORP|CORPORATION|CO|COMPANY|LTD|LP|LLP|THE)\b/g, ' ').replace(/\s+/g, ' ').trim();
+// Business phones come ONLY from the City of Chicago contractor dataset (public license records). If it has no phone field, nothing is shown or claimed.
+async function loadPhones() {
+  const map = new Map();
+  try {
+    let rows;
+    if (process.env.AV_DIR_FILE) rows = JSON.parse(fs.readFileSync(process.env.AV_DIR_FILE, 'utf8'));
+    else { const r = await fetch('https://data.cityofchicago.org/resource/ug3y-8u7p.json?$limit=50000', { signal: AbortSignal.timeout(60000) }); if (!r.ok) throw new Error('answered ' + r.status); rows = await r.json(); }
+    const keys = rows[0] ? Object.keys(rows[0]) : [];
+    const nk = keys.find(k => /^(contractor_?name|business_?name|company|legal_?name|name)$/i.test(k)) || keys.find(k => /name/i.test(k)), pk = keys.find(k => /phone|tel/i.test(k));
+    console.log('Contractor dataset: ' + rows.length + ' rows. Fields: ' + keys.slice(0, 25).join(', ') + '. Name field: ' + (nk || 'none') + '. Phone field: ' + (pk || 'none'));
+    if (nk && pk) rows.forEach(x => { const k = keyOf(x[nk]), ph = String(x[pk] || '').trim(); if (k && /\d{3}\D{0,3}\d{3}\D{0,3}\d{4}/.test(ph) && !map.has(k)) map.set(k, ph); });
+  } catch (e) { console.log('Contractor phone source unavailable: ' + e.message); }
+  return map;
+}
+const PHONES = await loadPhones();
 function page({ t, desc, body, path }) {
   const base = BASE;
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(t)}</title><meta name="description" content="${esc(desc)}">${base ? `<link rel="canonical" href="${esc(base + path)}">` : ''}<style>${css}</style></head><body><main><nav><a href="${path === 'index.html' ? '' : '../'}index.html">All permit types</a></nav>${body}
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(t)}</title><meta name="av-phones" content="${phoneCount}"><meta name="description" content="${esc(desc)}">${base ? `<link rel="canonical" href="${esc(base + path)}">` : ''}<style>${css}</style></head><body><main><nav><a href="${path === 'index.html' ? '' : '../'}index.html">All permit types</a></nav>${body}
 ${trustBlock()}<p class="muted">Data: <a href="https://data.cityofchicago.org/Buildings/Building-Permits/ydr8-5enu">City of Chicago building permits</a>, refreshed daily. Permits are public records.</p></main></body></html>`;
 }
-const EDGE = 'What is different here: every permit shows the other trades its work description names, and shows the contractor company on file when the City lists one, and flags jobs with no electrical wiring permit filed yet at that address (checked against the last ' + cfg.days + ' days of permits). We cannot see who has been hired.';
+const edge = () => 'What is different here: every permit shows the other trades its work description names, and shows the contractor company on file when the City lists one' + (phoneCount >= 25 ? ', with its business phone from the City license records when we can match one' : '') + ', and flags jobs with no electrical wiring permit filed yet at that address (checked against the last ' + cfg.days + ' days of permits). We cannot see who has been hired.';
 function cta(label) {
-  return `<div class="cta"><strong>Want ${label} in your inbox every morning?</strong><br>${EDGE}<br>Tell us your trade and area and we email you only what fits.${TRUST.assurance ? '<br>' + esc(TRUST.assurance) : ''}<br><a href="${esc(cfg.signupUrl)}" rel="nofollow">Join the early list</a></div>`;
+  return `<div class="cta"><strong>Want ${label} in your inbox every morning?</strong><br>${edge()}<br>Tell us your trade and area and we email you only what fits.${TRUST.assurance ? '<br>' + esc(TRUST.assurance) : ''}<br><a href="${esc(cfg.signupUrl)}" rel="nofollow">Join the early list</a></div>`;
 }
 function table(rows) {
-  return `<table><tr><th>Issued</th><th>Address</th><th>Work</th><th>Cost</th><th>Trades named in scope</th><th>Contractor company on file</th></tr>${rows.map(r => `<tr><td>${esc(r.date)}</td><td>${esc(r.where)}</td><td>${esc(r.what || r.type)}</td><td>${esc(money(r.cost))}</td><td>${esc((r.trades || []).join(', ') || '-')}</td><td>${esc((r.biz || []).join(', ') || '-')}</td></tr>`).join('')}</table>`;
+  return `<table><tr><th>Issued</th><th>Address</th><th>Work</th><th>Cost</th><th>Trades named in scope</th><th>Contractor on file</th></tr>${rows.map(r => `<tr><td>${esc(r.date)}</td><td>${esc(r.where)}</td><td>${esc(r.what || r.type)}</td><td>${esc(money(r.cost))}</td><td>${esc((r.trades || []).join(', ') || '-')}</td><td>${esc((r.bizShow || []).join(', ') || '-')}</td></tr>`).join('')}</table>`;
 }
 const raw = (await load()).map(norm).filter(r => r.date && r.where);
+for (const r of raw) r.bizShow = r.biz.map(n => { const ph = PHONES.get(keyOf(n)); return ph ? n + ', ' + ph : n; });
+phoneCount = raw.filter(r => r.biz.some(n => PHONES.has(keyOf(n)))).length;
+console.log('Permits with a matched business phone: ' + phoneCount + ' of ' + raw.length + (phoneCount >= 25 ? ' (phone note is ON)' : ' (phone note stays OFF until 25 or more)'));
 if (raw.length < 20) throw new Error('Too few permits (' + raw.length + '); keeping the old site.');
 const byType = {};
 raw.forEach(r => (byType[r.type] = byType[r.type] || []).push(r));
