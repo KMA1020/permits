@@ -98,9 +98,23 @@ async function loadDirectory() {
       let rows = parseTable(html), how = 'table';
       if (!rows.length) {
         how = 'endpoints';
-        const cands = [...new Set([...html.matchAll(/["'`]((?:https?:\/\/[^"'`\s]+|\/[A-Za-z0-9_\-\/\.]+)(?:\?[^"'`\s]*)?)["'`]/g)].map(m => m[1]).filter(u => /api|json|data|list|search|contractor/i.test(u) && !/\.(css|png|jpg|svg|woff2?|ico|js)(\?|$)/i.test(u)))].slice(0, 8);
-        diag.push(pg + ': no table in page; tried ' + cands.length + ' endpoint(s)');
-        for (const c of cands) { try { const u = c.startsWith('http') ? c : new URL(c, url).href; const t = await (await fetch(u, { signal: AbortSignal.timeout(25000) })).text(); try { fromJson(JSON.parse(t), rows); } catch (e) { rows = rows.concat(parseTable(t)); } } catch (e) { /* next */ } }
+        const host = new URL(url).origin;
+        const urlRe = /["'`]((?:https?:\/\/[^"'`\s]+|\/[A-Za-z0-9_\-\/\.]+)(?:\?[^"'`\s]*)?)["'`]/g;
+        const good = u => /api|json|data|list|search|contractor|ajax|rest/i.test(u) && !/\.(css|png|jpg|svg|woff2?|ico|gif|js)(\?|$)/i.test(u);
+        let cands = [...html.matchAll(urlRe)].map(m => m[1]).filter(good);
+        const scripts = [...html.matchAll(/<script[^>]+src=["']([^"']+)["']/gi)].map(m => new URL(m[1], url).href).filter(u => u.startsWith(host)).slice(0, 8);
+        for (const sc of scripts) { try { const js = await (await fetch(sc, { signal: AbortSignal.timeout(25000) })).text(); cands = cands.concat([...js.matchAll(urlRe)].map(m => m[1]).filter(good)); } catch (e) { /* next */ } }
+        cands = [...new Set(cands)].slice(0, 20);
+        diag.push(pg + ': no table in page; ' + scripts.length + ' script(s) read; tried ' + cands.length + ' endpoint(s)');
+        for (const c of cands) {
+          try {
+            const u = c.startsWith('http') ? c : new URL(c, url).href;
+            const resp = await fetch(u, { signal: AbortSignal.timeout(25000), headers: { Accept: 'application/json, text/html' } }), t = await resp.text();
+            const before = rows.length;
+            try { fromJson(JSON.parse(t), rows); } catch (e) { rows = rows.concat(parseTable(t)); }
+            if (pg === 'general') console.log('DIAG ' + u + ' -> ' + resp.status + ' ' + (resp.headers.get('content-type') || '') + ' ' + t.length + ' chars, ' + (rows.length - before) + ' rows. Starts: ' + t.slice(0, 90).replace(/\s+/g, ' '));
+          } catch (e) { if (pg === 'general') console.log('DIAG ' + c + ' -> ' + e.message); }
+        }
       }
       add(rows); diag.push(pg + ': ' + rows.length + ' rows via ' + how);
     } catch (e) { diag.push(pg + ': ' + e.message); }
