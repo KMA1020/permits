@@ -63,69 +63,14 @@ function page({ t, desc, body, path }) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(t)}</title><meta name="description" content="${esc(desc)}">${base ? `<link rel="canonical" href="${esc(base + path)}">` : ''}<style>${css}</style></head><body><main><nav><a href="${path === 'index.html' ? '' : '../'}index.html">All permit types</a></nav>${body}
 ${trustBlock()}<p class="muted">Data: <a href="https://data.cityofchicago.org/Buildings/Building-Permits/ydr8-5enu">City of Chicago building permits</a>, refreshed daily. Permits are public records.</p></main></body></html>`;
 }
-const EDGE = 'What is different here: every permit shows the other trades its work description names, and shows the contractor company on file when the City lists one, with its business phone when the company appears on the licensed contractor list of the City, and flags jobs with no electrical wiring permit filed yet at that address (checked against the last ' + cfg.days + ' days of permits). We cannot see who has been hired.';
+const EDGE = 'What is different here: every permit shows the other trades its work description names, and shows the contractor company on file when the City lists one, and flags jobs with no electrical wiring permit filed yet at that address (checked against the last ' + cfg.days + ' days of permits). We cannot see who has been hired.';
 function cta(label) {
   return `<div class="cta"><strong>Want ${label} in your inbox every morning?</strong><br>${EDGE}<br>Tell us your trade and area and we email you only what fits.${TRUST.assurance ? '<br>' + esc(TRUST.assurance) : ''}<br><a href="${esc(cfg.signupUrl)}" rel="nofollow">Join the early list</a></div>`;
 }
 function table(rows) {
-  return `<table><tr><th>Issued</th><th>Address</th><th>Work</th><th>Cost</th><th>Trades named in scope</th><th>Contractor on file (business phone from the City license list)</th></tr>${rows.map(r => `<tr><td>${esc(r.date)}</td><td>${esc(r.where)}</td><td>${esc(r.what || r.type)}</td><td>${esc(money(r.cost))}</td><td>${esc((r.trades || []).join(', ') || '-')}</td><td>${esc((r.bizShow || []).join(', ') || '-')}</td></tr>`).join('')}</table>`;
+  return `<table><tr><th>Issued</th><th>Address</th><th>Work</th><th>Cost</th><th>Trades named in scope</th><th>Contractor company on file</th></tr>${rows.map(r => `<tr><td>${esc(r.date)}</td><td>${esc(r.where)}</td><td>${esc(r.what || r.type)}</td><td>${esc(money(r.cost))}</td><td>${esc((r.trades || []).join(', ') || '-')}</td><td>${esc((r.biz || []).join(', ') || '-')}</td></tr>`).join('')}</table>`;
 }
-// City of Chicago licensed contractor lists (public). Used only to attach a company's listed BUSINESS phone to a permit.
-const DIRPAGES = ['active', 'general', 'electrical', 'plumbing'];
-const keyOf = n => String(n || '').toUpperCase().replace(/\./g, '').replace(/&/g, ' AND ').replace(/[^A-Z0-9 ]/g, ' ').replace(/\b(LLC|INC|CORP|CORPORATION|CO|COMPANY|LTD|LP|LLP|THE)\b/g, ' ').replace(/\s+/g, ' ').trim();
-function parseTable(html) {
-  const rows = [...html.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/gi)].map(m => [...m[1].matchAll(/<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/gi)].map(c => c[1].replace(/<[^>]*>/g, ' ').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim()));
-  const hi = rows.findIndex(r => r.some(c => /^phone$/i.test(c)) && r.some(c => /^name$/i.test(c)));
-  if (hi < 0) return [];
-  const ni = rows[hi].findIndex(c => /^name$/i.test(c)), pi = rows[hi].findIndex(c => /^phone$/i.test(c));
-  return rows.slice(hi + 1).filter(r => r.length > pi).map(r => ({ name: r[ni], phone: r[pi] }));
-}
-function fromJson(j, out) {
-  if (Array.isArray(j)) { j.forEach(x => fromJson(x, out)); return; }
-  if (j && typeof j === 'object') {
-    const ks = Object.keys(j), nk = ks.find(k => /^(name|business_?name|company|licensee)/i.test(k)), pk = ks.find(k => /phone/i.test(k));
-    if (nk && pk && typeof j[nk] === 'string') out.push({ name: j[nk], phone: String(j[pk] || '') });
-    ks.forEach(k => { if (j[k] && typeof j[k] === 'object') fromJson(j[k], out); });
-  }
-}
-async function loadDirectory() {
-  const dir = new Map(), diag = [];
-  const add = list => list.forEach(e => { const k = keyOf(e.name), ph = String(e.phone || '').trim(); if (k && /\d{3}\D{0,3}\d{3}\D{0,3}\d{4}/.test(ph) && !dir.has(k)) dir.set(k, ph); });
-  for (const pg of DIRPAGES) {
-    try {
-      const url = 'https://webapps1.chicago.gov/licensedcontractors/' + pg;
-      const html = process.env.AV_DIR_FILE ? fs.readFileSync(process.env.AV_DIR_FILE, 'utf8') : await (await fetch(url, { signal: AbortSignal.timeout(25000) })).text();
-      let rows = parseTable(html), how = 'table';
-      if (!rows.length) {
-        how = 'endpoints';
-        const host = new URL(url).origin;
-        const urlRe = /["'`]((?:https?:\/\/[^"'`\s]+|\/[A-Za-z0-9_\-\/\.]+)(?:\?[^"'`\s]*)?)["'`]/g;
-        const good = u => /api|json|data|list|search|contractor|ajax|rest/i.test(u) && !/\.(css|png|jpg|svg|woff2?|ico|gif|js)(\?|$)/i.test(u);
-        let cands = [...html.matchAll(urlRe)].map(m => m[1]).filter(good);
-        const scripts = [...html.matchAll(/<script[^>]+src=["']([^"']+)["']/gi)].map(m => new URL(m[1], url).href).filter(u => u.startsWith(host)).slice(0, 8);
-        for (const sc of scripts) { try { const js = await (await fetch(sc, { signal: AbortSignal.timeout(25000) })).text(); cands = cands.concat([...js.matchAll(urlRe)].map(m => m[1]).filter(good)); } catch (e) { /* next */ } }
-        cands = [...new Set(cands)].slice(0, 20);
-        diag.push(pg + ': no table in page; ' + scripts.length + ' script(s) read; tried ' + cands.length + ' endpoint(s)');
-        for (const c of cands) {
-          try {
-            const u = c.startsWith('http') ? c : new URL(c, url).href;
-            const resp = await fetch(u, { signal: AbortSignal.timeout(25000), headers: { Accept: 'application/json, text/html' } }), t = await resp.text();
-            const before = rows.length;
-            try { fromJson(JSON.parse(t), rows); } catch (e) { rows = rows.concat(parseTable(t)); }
-            if (pg === 'general') console.log('DIAG ' + u + ' -> ' + resp.status + ' ' + (resp.headers.get('content-type') || '') + ' ' + t.length + ' chars, ' + (rows.length - before) + ' rows. Starts: ' + t.slice(0, 90).replace(/\s+/g, ' '));
-          } catch (e) { if (pg === 'general') console.log('DIAG ' + c + ' -> ' + e.message); }
-        }
-      }
-      add(rows); diag.push(pg + ': ' + rows.length + ' rows via ' + how);
-    } catch (e) { diag.push(pg + ': ' + e.message); }
-  }
-  console.log('Licensed contractor lists: ' + dir.size + ' companies with a phone. ' + diag.join(' | '));
-  return dir;
-}
-const DIR = await loadDirectory();
 const raw = (await load()).map(norm).filter(r => r.date && r.where);
-for (const r of raw) r.bizShow = r.biz.map(n => { const ph = DIR.get(keyOf(n)); return ph ? n + ' (' + ph + ')' : n; });
-console.log('Permits with a listed business phone: ' + raw.filter(r => r.bizShow.some(x => /\(/.test(x))).length + ' of ' + raw.length);
 if (raw.length < 20) throw new Error('Too few permits (' + raw.length + '); keeping the old site.');
 const byType = {};
 raw.forEach(r => (byType[r.type] = byType[r.type] || []).push(r));
